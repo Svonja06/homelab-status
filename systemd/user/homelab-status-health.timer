@@ -1,0 +1,12 @@
+[Unit]
+Description=Run homelab-status health checks every 15 minutes
+Documentation=https://github.com/Svonja06/homelab-status
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*-*-* *:0/15:00
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

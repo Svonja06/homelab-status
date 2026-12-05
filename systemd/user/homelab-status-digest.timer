@@ -1,0 +1,11 @@
+[Unit]
+Description=Send the homelab-status digest each morning
+Documentation=https://github.com/Svonja06/homelab-status
+
+[Timer]
+OnCalendar=*-*-* 08:00:00
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
