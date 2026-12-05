@@ -1,0 +1,113 @@
+# homelab-status example configuration.
+# Copy to ~/.config/homelab-status/config.yaml and edit the placeholders.
+# Nothing in this file is a real host, address, topic, or credential.
+
+host_label: example-host
+timezone: Europe/Rome
+
+output:
+  directory: ~/.local/state/homelab-status
+
+checks:
+  cpu:
+    enabled: true
+    # Alert when the 1-minute load average exceeds this multiple of the CPU count.
+    load_per_cpu: 2.0
+    # Alert when busy percent is at or above this value.
+    # Usage needs two samples, so the first run reports load only.
+    usage_percent: 90
+
+  memory:
+    enabled: true
+    # Alert when available memory is at or below this percent.
+    available_percent_min: 10
+
+  disk:
+    enabled: true
+    mounts:
+      - path: /
+        # Alert when used percent is at or above this value.
+        use_percent_max: 85
+      # - path: /var/lib/docker
+      #   use_percent_max: 90
+
+  temperature:
+    enabled: true
+    warn_celsius: 80
+    critical_celsius: 90
+    # Empty means every thermal zone. Otherwise, exact sysfs type names.
+    include_types: []
+
+  power:
+    enabled: true
+    # Alert when a battery is discharging at or below this percent.
+    battery_percent_min: 20
+    # A laptop that stays plugged in as a server can set this to true.
+    alert_when_not_on_ac: false
+
+  docker:
+    enabled: false
+    containers:
+      - name: caddy
+        expect: healthy
+      - name: ntfy
+        expect: running
+
+  http:
+    enabled: false
+    endpoints:
+      - name: homepage
+        url: http://127.0.0.1:8080/
+        expect_status: 200
+        timeout_seconds: 5
+        verify_tls: true
+      - name: ntfy
+        url: http://127.0.0.1:8081/v1/health
+        expect_status: 200
+        timeout_seconds: 5
+        verify_tls: true
+
+  network:
+    enabled: true
+    ping_default_route: true
+    ping_timeout_seconds: 2
+    # Keep the gateway address out of status files unless you need it.
+    include_gateway_address: false
+    public_ip:
+      # Off by default. Turning this on stores the address this host uses on
+      # the public internet and sends that address to the URL below.
+      enabled: false
+      url: https://ip.example/plain
+      timeout_seconds: 5
+    tailscale:
+      enabled: false
+      timeout_seconds: 5
+    # Reachability of another device. 192.0.2.10 is documentation space
+    # (TEST-NET-1), not a host to probe. Replace it, or leave the list empty.
+    hosts: []
+
+alerts:
+  # Wait this long before sending the same open alert again.
+  renotify_seconds: 3600
+  notify_on_resolve: true
+
+ntfy:
+  enabled: false
+  server: https://ntfy.homelab.example
+  topic: homelab-status-example
+  # Leave the token empty for an anonymous local topic, or put it in a mode-600
+  # file outside the repository. HOMELAB_STATUS_NTFY_TOKEN overrides both.
+  token: ""
+  token_file: ""
+  priority_alert: high
+  priority_resolve: default
+  priority_digest: default
+  timeout_seconds: 10
+  tags:
+    alert: [warning]
+    resolve: [white_check_mark]
+    digest: [newspaper]
+
+digest:
+  # How far back the morning message looks for recovered alerts.
+  lookback_hours: 24

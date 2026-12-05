@@ -1,0 +1,8 @@
+[Unit]
+Description=Send the homelab-status daily digest
+Documentation=https://github.com/Svonja06/homelab-status
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/homelab-status digest --config %h/.config/homelab-status/config.yaml --format summary
+Nice=10
