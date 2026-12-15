@@ -48,11 +48,34 @@ class MountInfo:
     free_bytes: int | None = None
     use_percent: float | None = None
     error: str | None = None
+    # Change in free bytes per day. Negative means the disk is filling.
+    free_bytes_per_day: float | None = None
+    days_until_full: float | None = None
+    # unknown, flat, filling, or freeing
+    trend: str = "unknown"
+
+
+@dataclass
+class SmartDevice:
+    """One drive, from `smartctl --json -H -A`, or an unavailable record."""
+
+    device: str
+    status: str
+    model: str | None = None
+    protocol: str | None = None
+    reallocated_sectors: int | None = None
+    pending_sectors: int | None = None
+    percentage_used: int | None = None
+    media_errors: int | None = None
+    temperature_celsius: int | None = None
+    error: str | None = None
 
 
 @dataclass
 class DiskInfo:
     mounts: list[MountInfo] = field(default_factory=list)
+    devices: list[SmartDevice] = field(default_factory=list)
+    smart_enabled: bool = False
     error: str | None = None
 
 

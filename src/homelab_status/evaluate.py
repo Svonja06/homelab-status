@@ -8,9 +8,11 @@ from homelab_status.models import (
     Finding,
     HttpInfo,
     MemoryInfo,
+    MountInfo,
     NetworkInfo,
     PowerInfo,
     Report,
+    SmartDevice,
     TemperatureInfo,
 )
 
@@ -98,16 +100,90 @@ def _disk(info: DiskInfo, config: Config) -> list[Finding]:
             )
             continue
         limit = limits.get(mount.path, 85)
-        if mount.use_percent < limit:
-            continue
-        severity = "critical" if mount.use_percent >= 95 else "warning"
+        if mount.use_percent >= limit:
+            severity = "critical" if mount.use_percent >= 95 else "warning"
+            findings.append(
+                Finding(
+                    key=f"disk:{mount.path}",
+                    check="disk",
+                    severity=severity,
+                    summary=f"{mount.path} is {mount.use_percent:.1f}% full",
+                    details=f"threshold {limit:.0f}%",
+                )
+            )
+        findings.extend(_forecast(mount, config))
+    for device in info.devices:
+        findings.extend(_smart_device(device, config))
+    return findings
+
+
+def _forecast(mount: MountInfo, config: Config) -> list[Finding]:
+    days = mount.days_until_full
+    if days is None:
+        return []
+    high = config.disk.trend.high_days
+    warn = config.disk.trend.warn_days
+    if days <= high:
+        severity = "high"
+    elif days <= warn:
+        severity = "warning"
+    else:
+        return []
+    return [
+        Finding(
+            key=f"disk.trend:{mount.path}",
+            check="disk",
+            severity=severity,
+            summary=f"{mount.path} full in {days:.1f} days",
+            details=f"warn {warn:g} days, high {high:g} days",
+        )
+    ]
+
+
+def _smart_device(device: SmartDevice, config: Config) -> list[Finding]:
+    if device.status == "unavailable" or not device.device:
+        return []
+    findings: list[Finding] = []
+    name = device.device
+    if device.status == "failed":
         findings.append(
             Finding(
-                key=f"disk:{mount.path}",
+                key=f"smart:{name}:health",
                 check="disk",
-                severity=severity,
-                summary=f"{mount.path} is {mount.use_percent:.1f}% full",
-                details=f"threshold {limit:.0f}%",
+                severity="high",
+                summary=f"{name} SMART health failed",
+                details="overall health failed",
+            )
+        )
+    if device.reallocated_sectors is not None and device.reallocated_sectors > 0:
+        findings.append(
+            Finding(
+                key=f"smart:{name}:reallocated",
+                check="disk",
+                severity="warning",
+                summary=f"{name} has {device.reallocated_sectors} reallocated sectors",
+                details="threshold 0",
+            )
+        )
+    if device.pending_sectors is not None and device.pending_sectors > 0:
+        findings.append(
+            Finding(
+                key=f"smart:{name}:pending",
+                check="disk",
+                severity="warning",
+                summary=f"{name} has {device.pending_sectors} pending sectors",
+                details="threshold 0",
+            )
+        )
+    limit = config.disk.smart.percentage_used_warn
+    if device.percentage_used is not None and device.percentage_used >= limit:
+        findings.append(
+            Finding(
+                key=f"smart:{name}:wear",
+                check="disk",
+                severity="warning",
+                summary=f"{name} is {device.percentage_used}% worn",
+                details=f"threshold {limit:g}%",
             )
         )
     return findings

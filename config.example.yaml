@@ -30,6 +30,22 @@ checks:
         use_percent_max: 85
       # - path: /var/lib/docker
       #   use_percent_max: 90
+    # Off until smartctl can read the disks. A missing binary or a permission
+    # error is recorded as unavailable and the health run still exits 0.
+    smart:
+      enabled: false
+      # Empty discovers devices with `smartctl --scan --json`.
+      devices: []
+      timeout_seconds: 20
+      # Warning when NVMe percentage_used is at or above this value.
+      percentage_used_warn: 80
+    # Free-space samples kept in the state directory (disk-history.json).
+    trend:
+      history_days: 30
+      # Warning when the estimate is at or below this many days.
+      warn_days: 14
+      # High severity when the estimate is at or below this many days.
+      high_days: 3
 
   temperature:
     enabled: true

@@ -27,6 +27,10 @@ docker: ok, caddy healthy, ntfy running
 http: ok, homepage 200 in 18ms, ntfy 200 in 7ms
 network: ok, gateway reachable, public ip disabled, tailscale disabled
 
+Disk health:
+  /: 460.0 GiB free, 54.0% used, trend n/a
+  smart: off
+
 open alerts:
 none
 

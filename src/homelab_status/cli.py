@@ -14,6 +14,7 @@ from homelab_status.atomic import append_jsonl, atomic_write, exclusive_lock
 from homelab_status.collect import collect
 from homelab_status.config import Config, ConfigError, describe, load_config
 from homelab_status.digest import build_digest
+from homelab_status.disk_trend import HISTORY_NAME, apply_disk_trends, load_history, save_history
 from homelab_status.evaluate import evaluate
 from homelab_status.notify import NotifyError, deliver, publish_digest
 from homelab_status.render import (
@@ -170,7 +171,15 @@ def _health(
     moment = _now(config, now)
     if args.no_write:
         previous = _load_if_present(config)
+        history = load_history(config.output.directory / HISTORY_NAME)
         report = collect(config, sources, now=moment, cpu_sample=previous.cpu_sample)
+        apply_disk_trends(
+            report.disk,
+            history,
+            now=moment,
+            history_days=config.disk.trend.history_days,
+            record=False,
+        )
         findings = evaluate(report, config)
         _print_status(args.format, report_document(report, findings))
         return 0
@@ -178,7 +187,15 @@ def _health(
     directory = config.output.directory
     with exclusive_lock(directory):
         previous = load_state(directory / "alert-state.json")
+        history = load_history(directory / HISTORY_NAME)
         report = collect(config, sources, now=moment, cpu_sample=previous.cpu_sample)
+        updated_history = apply_disk_trends(
+            report.disk,
+            history,
+            now=moment,
+            history_days=config.disk.trend.history_days,
+            record=True,
+        )
         findings = evaluate(report, config)
         opened, events = reconcile(
             previous.open_alerts,
@@ -204,6 +221,8 @@ def _health(
         atomic_write(
             directory / "status.md", render_markdown(config.host_label, render_text(document))
         )
+        if config.disk.enabled:
+            save_history(directory / HISTORY_NAME, updated_history)
         if events:
             payload = "".join(
                 json.dumps(event_dict(event), sort_keys=True) + "\n" for event in events
