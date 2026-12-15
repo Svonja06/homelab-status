@@ -19,6 +19,7 @@ from homelab_status.models import (
     NetworkInfo,
     PowerInfo,
     Report,
+    SmartDevice,
     TemperatureInfo,
     TempZone,
 )
@@ -31,10 +32,12 @@ from homelab_status.parse import (
     parse_meminfo,
     parse_millidegree,
     parse_proc_stat,
+    parse_smartctl,
+    parse_smartctl_scan,
     parse_uptime,
     usage_percent,
 )
-from homelab_status.sources import Sources
+from homelab_status.sources import CommandResult, Sources
 from homelab_status.util import clip
 
 
@@ -141,7 +144,52 @@ def _disk(config: Config, sources: Sources) -> DiskInfo:
                 use_percent=percent,
             )
         )
-    return DiskInfo(mounts=mounts)
+    devices: list[SmartDevice] = []
+    if config.disk.smart.enabled:
+        devices = _smart(config, sources)
+    return DiskInfo(mounts=mounts, devices=devices, smart_enabled=config.disk.smart.enabled)
+
+
+def _smart(config: Config, sources: Sources) -> list[SmartDevice]:
+    timeout = config.disk.smart.timeout_seconds
+    names = list(config.disk.smart.devices)
+    if not names:
+        scan = sources.run(["smartctl", "--scan", "--json"], timeout=timeout)
+        failure = _smart_failure(scan)
+        if failure:
+            return [SmartDevice(device="", status="unavailable", error=failure)]
+        try:
+            names = parse_smartctl_scan(scan.stdout)
+        except ValueError as exc:
+            return [SmartDevice(device="", status="unavailable", error=clip(exc))]
+    devices: list[SmartDevice] = []
+    for name in names:
+        result = sources.run(["smartctl", "--json", "-H", "-A", name], timeout=timeout)
+        devices.append(_one_smart(name, result))
+    return devices
+
+
+def _one_smart(name: str, result: CommandResult) -> SmartDevice:
+    failure = _smart_failure(result)
+    if failure:
+        return SmartDevice(device=name, status="unavailable", error=failure)
+    try:
+        device = parse_smartctl(result.stdout, name)
+    except ValueError as exc:
+        return SmartDevice(device=name, status="unavailable", error=clip(exc))
+    if device.error:
+        device.error = clip(device.error)
+    return device
+
+
+def _smart_failure(result: CommandResult) -> str | None:
+    if result.error == "not found":
+        return "smartctl is not installed"
+    if result.error:
+        return clip(result.error)
+    if not result.stdout.strip():
+        return clip(result.stderr or f"exit {result.returncode}")
+    return None
 
 
 def _temperature(config: Config, sources: Sources) -> TemperatureInfo:

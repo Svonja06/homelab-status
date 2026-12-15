@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from homelab_status.render import AGENT, alert_lines, check_lines, dumps
+from homelab_status.render import AGENT, alert_lines, check_lines, disk_health_lines, dumps
 
 SCHEMA = 1
 
@@ -61,6 +61,8 @@ def render_digest_text(
     else:
         lines.append(f"last health check: {snapshot['generated_at']}")
         lines.extend(check_lines(snapshot))
+        lines.append("")
+        lines.extend(disk_health_lines(snapshot))
     lines.append("")
     lines.extend(alert_lines(open_alerts))
     lines.append("")

@@ -67,6 +67,8 @@ def render_text(document: dict[str, object]) -> str:
         str(document["host_label"]),
         str(document["generated_at"]),
         *check_lines(document),
+        "",
+        *disk_health_lines(document),
         *alert_lines(_as_list(document.get("alerts"))),
     ]
     return "\n".join(lines) + "\n"
@@ -100,6 +102,27 @@ def check_lines(document: dict[str, object]) -> list[str]:
         _http_line(checks["http"]),
         _network_line(checks["network"]),
     ]
+
+
+def disk_health_lines(document: dict[str, object]) -> list[str]:
+    """SMART status per device and free space, trend, and days-until-full per mount."""
+
+    checks = document.get("checks")
+    if not isinstance(checks, dict):
+        return ["Disk health:", "  no snapshot"]
+    disk = checks.get("disk")
+    if not isinstance(disk, dict) or not disk.get("enabled"):
+        return ["Disk health:", "  disk: off"]
+    lines = ["Disk health:"]
+    mounts = disk.get("mounts")
+    if not isinstance(mounts, list) or not mounts:
+        lines.append("  no mounts")
+    else:
+        for mount in mounts:
+            if isinstance(mount, dict):
+                lines.append(f"  {_mount_health(mount)}")
+    lines.extend(_smart_lines(disk))
+    return lines
 
 
 def alert_lines(alerts: list[dict[str, object]]) -> list[str]:
@@ -142,6 +165,64 @@ def format_bytes(num: int | None) -> str:
     return f"{value:.1f} PiB"
 
 
+def _mount_health(mount: dict[str, object]) -> str:
+    path = mount.get("path", "/")
+    if mount.get("error"):
+        return f"{path}: error, {mount['error']}"
+    free = format_bytes(_as_int(mount.get("free_bytes")))
+    percent = mount.get("use_percent")
+    percent_text = "used n/a" if percent is None else f"{float(percent):.1f}% used"
+    trend = str(mount.get("trend") or "unknown")
+    if trend == "filling" and isinstance(mount.get("days_until_full"), (int, float)):
+        rate = _as_rate(mount.get("free_bytes_per_day"))
+        days = float(mount["days_until_full"])
+        return (
+            f"{path}: {free} free, {percent_text}, filling {rate}/day, full in {days:.1f} days"
+        )
+    if trend == "flat":
+        return f"{path}: {free} free, {percent_text}, trend flat"
+    if trend == "freeing":
+        return f"{path}: {free} free, {percent_text}, free space growing, no eta"
+    return f"{path}: {free} free, {percent_text}, trend n/a"
+
+
+def _smart_lines(disk: dict[str, object]) -> list[str]:
+    devices = disk.get("devices")
+    device_rows = devices if isinstance(devices, list) else []
+    rows = [item for item in device_rows if isinstance(item, dict)]
+    enabled = disk.get("smart_enabled")
+    if enabled is False or (enabled is None and not rows):
+        return ["  smart: off"]
+    if not rows:
+        return ["  smart: no devices"]
+    return [f"  {_smart_health(device)}" for device in rows]
+
+
+def _smart_health(device: dict[str, object]) -> str:
+    name = str(device.get("device") or "smartctl")
+    status = device.get("status")
+    if status == "unavailable":
+        return f"{name}: unavailable, {device.get('error') or 'unavailable'}"
+    parts = [f"{name}: {status}"]
+    if device.get("reallocated_sectors") is not None:
+        parts.append(f"reallocated {device['reallocated_sectors']}")
+    if device.get("pending_sectors") is not None:
+        parts.append(f"pending {device['pending_sectors']}")
+    if device.get("percentage_used") is not None:
+        parts.append(f"wear {device['percentage_used']}%")
+    if device.get("media_errors") is not None:
+        parts.append(f"media errors {device['media_errors']}")
+    if device.get("temperature_celsius") is not None:
+        parts.append(f"{device['temperature_celsius']}°C")
+    return ", ".join(parts)
+
+
+def _as_rate(value: object) -> str:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "n/a"
+    return format_bytes(abs(int(round(value))))
+
+
 def _cpu_doc(info: CpuInfo | None, findings: list[Finding]) -> dict[str, object]:
     enabled = info is not None
     error = None if info is None else info.error
@@ -180,23 +261,44 @@ def _disk_doc(info: DiskInfo | None, findings: list[Finding]) -> dict[str, objec
     enabled = info is not None
     error = None if info is None else info.error
     mounts: list[dict[str, object]] = []
+    devices: list[dict[str, object]] = []
     if info is not None:
         for mount in info.mounts:
             mounts.append(
                 {
+                    "days_until_full": _round(mount.days_until_full, 1),
                     "error": mount.error,
                     "free_bytes": mount.free_bytes,
+                    "free_bytes_per_day": _round(mount.free_bytes_per_day, 1),
                     "path": mount.path,
                     "total_bytes": mount.total_bytes,
+                    "trend": mount.trend,
                     "use_percent": _round(mount.use_percent, 1),
                     "used_bytes": mount.used_bytes,
                 }
             )
+        for device in info.devices:
+            devices.append(
+                {
+                    "device": device.device,
+                    "error": device.error,
+                    "media_errors": device.media_errors,
+                    "model": device.model,
+                    "pending_sectors": device.pending_sectors,
+                    "percentage_used": device.percentage_used,
+                    "protocol": device.protocol,
+                    "reallocated_sectors": device.reallocated_sectors,
+                    "status": device.status,
+                    "temperature_celsius": device.temperature_celsius,
+                }
+            )
     return {
+        "devices": devices,
         "enabled": enabled,
         "error": error,
         "mounts": mounts,
         "ok": _ok(enabled, error, findings, "disk"),
+        "smart_enabled": False if info is None else info.smart_enabled,
     }
 
 

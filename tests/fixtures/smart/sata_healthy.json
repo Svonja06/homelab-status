@@ -1,0 +1,53 @@
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 4],
+    "argv": ["smartctl", "--json", "-H", "-A", "/dev/sda"],
+    "exit_status": 0
+  },
+  "device": {
+    "name": "/dev/sda",
+    "info_name": "/dev/sda",
+    "type": "sat",
+    "protocol": "ATA"
+  },
+  "model_name": "Samsung SSD 870 EVO 1TB",
+  "smart_status": {
+    "passed": true
+  },
+  "temperature": {
+    "current": 31
+  },
+  "ata_smart_attributes": {
+    "revision": 1,
+    "table": [
+      {
+        "id": 5,
+        "name": "Reallocated_Sector_Ct",
+        "value": 100,
+        "worst": 100,
+        "thresh": 10,
+        "when_failed": "",
+        "raw": {"value": 0, "string": "0"}
+      },
+      {
+        "id": 194,
+        "name": "Temperature_Celsius",
+        "value": 69,
+        "worst": 65,
+        "thresh": 0,
+        "when_failed": "",
+        "raw": {"value": 31, "string": "31 (Min/Max 18/47)"}
+      },
+      {
+        "id": 197,
+        "name": "Current_Pending_Sector",
+        "value": 100,
+        "worst": 100,
+        "thresh": 0,
+        "when_failed": "",
+        "raw": {"value": 0, "string": "0"}
+      }
+    ]
+  }
+}

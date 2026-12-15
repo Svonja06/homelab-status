@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import yaml
 
 _LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+_DEVICE = re.compile(r"^/dev/[A-Za-z0-9._/-]{1,120}$")
 _DOCKER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _TOPIC = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _TAG = re.compile(r"^[a-z0-9_+-]{1,32}$")
@@ -55,9 +56,26 @@ class DiskMount:
 
 
 @dataclass
+class SmartCheck:
+    enabled: bool = False
+    devices: list[str] = field(default_factory=list)
+    timeout_seconds: float = 20
+    percentage_used_warn: float = 80
+
+
+@dataclass
+class DiskTrend:
+    history_days: int = 30
+    warn_days: float = 14
+    high_days: float = 3
+
+
+@dataclass
 class DiskCheck:
     enabled: bool = True
     mounts: list[DiskMount] = field(default_factory=lambda: [DiskMount("/", 85)])
+    smart: SmartCheck = field(default_factory=SmartCheck)
+    trend: DiskTrend = field(default_factory=DiskTrend)
 
 
 @dataclass
@@ -257,7 +275,7 @@ def describe(config: Config) -> str:
         f"state: {config.output.directory}",
         f"cpu: {_on(config.cpu.enabled)}",
         f"memory: {_on(config.memory.enabled)}",
-        f"disk: {_on(config.disk.enabled)}",
+        f"disk: {_on(config.disk.enabled)} smart {_on(config.disk.smart.enabled)}",
         f"temperature: {_on(config.temperature.enabled)}",
         f"power: {_on(config.power.enabled)}",
         f"docker: {_on(config.docker.enabled)}",
@@ -387,7 +405,7 @@ def _memory(value: object) -> MemoryCheck:
 
 def _disk(value: object) -> DiskCheck:
     data = _mapping(value, "checks.disk") if value is not None else {}
-    _check_keys(data, {"enabled", "mounts"}, "checks.disk")
+    _check_keys(data, {"enabled", "mounts", "smart", "trend"}, "checks.disk")
     enabled = _enabled(data, True)
     if "mounts" not in data:
         mounts = [DiskMount("/", 85)]
@@ -399,7 +417,67 @@ def _disk(value: object) -> DiskCheck:
     if enabled and not mounts:
         raise ConfigError("checks.disk.mounts must name at least one path when disk is enabled")
     _unique([mount.path for mount in mounts], "checks.disk.mounts")
-    return DiskCheck(enabled=enabled, mounts=mounts)
+    return DiskCheck(
+        enabled=enabled,
+        mounts=mounts,
+        smart=_smart(data.get("smart")),
+        trend=_trend(data.get("trend")),
+    )
+
+
+def _smart(value: object) -> SmartCheck:
+    data = _mapping(value, "checks.disk.smart") if value is not None else {}
+    _check_keys(
+        data,
+        {"devices", "enabled", "percentage_used_warn", "timeout_seconds"},
+        "checks.disk.smart",
+    )
+    raw_devices = data.get("devices", [])
+    if not isinstance(raw_devices, list):
+        raise ConfigError("checks.disk.smart.devices must be a list")
+    devices = [_device_path(item, index) for index, item in enumerate(raw_devices)]
+    _unique(devices, "checks.disk.smart.devices")
+    return SmartCheck(
+        enabled=_enabled(data, False),
+        devices=devices,
+        timeout_seconds=_number(
+            data.get("timeout_seconds", 20),
+            "checks.disk.smart.timeout_seconds",
+            low=1,
+            high=120,
+        ),
+        percentage_used_warn=_number(
+            data.get("percentage_used_warn", 80),
+            "checks.disk.smart.percentage_used_warn",
+            low=1,
+            high=100,
+        ),
+    )
+
+
+def _device_path(value: object, index: int) -> str:
+    where = f"checks.disk.smart.devices[{index}]"
+    text = _text(value, where)
+    if not _DEVICE.fullmatch(text) or ".." in text.split("/"):
+        raise ConfigError(f"{where} must be an absolute device path under /dev")
+    return text
+
+
+def _trend(value: object) -> DiskTrend:
+    data = _mapping(value, "checks.disk.trend") if value is not None else {}
+    _check_keys(data, {"high_days", "history_days", "warn_days"}, "checks.disk.trend")
+    history_days = _integer(
+        data.get("history_days", 30), "checks.disk.trend.history_days", low=1, high=365
+    )
+    warn_days = _number(
+        data.get("warn_days", 14), "checks.disk.trend.warn_days", low=0.1, high=3650
+    )
+    high_days = _number(
+        data.get("high_days", 3), "checks.disk.trend.high_days", low=0.1, high=3650
+    )
+    if high_days >= warn_days:
+        raise ConfigError("checks.disk.trend.high_days must be below warn_days")
+    return DiskTrend(history_days=history_days, warn_days=warn_days, high_days=high_days)
 
 
 def _mount(value: object, index: int) -> DiskMount:

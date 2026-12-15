@@ -3,7 +3,7 @@
 import json
 import re
 
-from homelab_status.models import CpuSample
+from homelab_status.models import CpuSample, SmartDevice
 
 _HEALTH = re.compile(r"\((healthy|unhealthy|health: starting)\)")
 
@@ -132,6 +132,178 @@ def parse_docker_ps(text: str) -> list[dict[str, object]]:
             raise ValueError(f"docker output line {line_no} is not an object")
         containers.append(item)
     return containers
+
+
+_DEVICE_PATH = re.compile(r"^/dev/[A-Za-z0-9._/-]{1,120}$")
+_REALLOCATED_NAMES = {"Reallocated_Sector_Ct", "Reallocated_Sector_Count"}
+_PENDING_NAMES = {"Current_Pending_Sector"}
+_TEMP_NAMES = {"Temperature_Celsius", "Temperature_Internal", "Airflow_Temperature_Cel"}
+
+
+def is_device_path(value: str) -> bool:
+    return bool(_DEVICE_PATH.fullmatch(value)) and ".." not in value.split("/")
+
+
+def parse_smartctl_scan(text: str) -> list[str]:
+    """Device names from `smartctl --scan --json`."""
+
+    payload = _json_object(text, "smartctl scan")
+    devices = payload.get("devices", [])
+    if devices is None:
+        return []
+    if not isinstance(devices, list):
+        raise ValueError("smartctl scan device list is not a list")
+    names: list[str] = []
+    for item in devices:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if isinstance(name, str) and is_device_path(name) and name not in names:
+            names.append(name)
+    return names
+
+
+def parse_smartctl(text: str, device: str) -> SmartDevice:
+    """Parse `smartctl --json -H -A` output for one device.
+
+    A body that is not JSON raises ValueError. A JSON body with no overall
+    health result is an unavailable device, which the caller records.
+    """
+
+    payload = _json_object(text, "smartctl")
+    model = _optional_text(payload.get("model_name"))
+    protocol = _protocol(payload)
+    status_block = payload.get("smart_status")
+    passed = status_block.get("passed") if isinstance(status_block, dict) else None
+    if passed is not True and passed is not False:
+        return SmartDevice(
+            device=device,
+            status="unavailable",
+            model=model,
+            protocol=protocol,
+            error=_smart_message(payload) or "SMART status missing",
+        )
+    return SmartDevice(
+        device=device,
+        status="failed" if passed is False else "passed",
+        model=model,
+        protocol=protocol,
+        reallocated_sectors=_attr_raw(_ata_table(payload), {5}, _REALLOCATED_NAMES),
+        pending_sectors=_attr_raw(_ata_table(payload), {197}, _PENDING_NAMES),
+        percentage_used=_nvme_int(payload, "percentage_used"),
+        media_errors=_nvme_int(payload, "media_errors"),
+        temperature_celsius=_temperature(payload),
+    )
+
+
+def _json_object(text: str, where: str) -> dict[str, object]:
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{where} output is not JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError(f"{where} output is not an object")
+    return payload
+
+
+def _protocol(payload: dict[str, object]) -> str | None:
+    device = payload.get("device")
+    if not isinstance(device, dict):
+        return None
+    protocol = device.get("protocol")
+    if isinstance(protocol, str) and protocol.strip():
+        return protocol.strip()
+    return None
+
+
+def _optional_text(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _smart_message(payload: dict[str, object]) -> str | None:
+    smartctl = payload.get("smartctl")
+    if not isinstance(smartctl, dict):
+        return None
+    messages = smartctl.get("messages")
+    if not isinstance(messages, list):
+        return None
+    parts: list[str] = []
+    for item in messages:
+        if not isinstance(item, dict):
+            continue
+        text = item.get("string")
+        if isinstance(text, str) and text.strip():
+            parts.append(text.strip())
+    if not parts:
+        return None
+    return "; ".join(parts)
+
+
+def _ata_table(payload: dict[str, object]) -> list[dict[str, object]]:
+    block = payload.get("ata_smart_attributes")
+    if not isinstance(block, dict):
+        return []
+    table = block.get("table")
+    if not isinstance(table, list):
+        return []
+    return [row for row in table if isinstance(row, dict)]
+
+
+def _attr_raw(table: list[dict[str, object]], ids: set[int], names: set[str]) -> int | None:
+    for row in table:
+        ident = row.get("id")
+        name = row.get("name")
+        if ident not in ids and name not in names:
+            continue
+        raw = row.get("raw")
+        if isinstance(raw, dict):
+            return _whole(raw.get("value"))
+        return _whole(raw)
+    return None
+
+
+def _nvme_log(payload: dict[str, object]) -> dict[str, object]:
+    log = payload.get("nvme_smart_health_information_log")
+    if isinstance(log, dict):
+        return log
+    return {}
+
+
+def _nvme_int(payload: dict[str, object], key: str) -> int | None:
+    return _whole(_nvme_log(payload).get(key))
+
+
+def _temperature(payload: dict[str, object]) -> int | None:
+    block = payload.get("temperature")
+    if isinstance(block, dict):
+        current = _whole(block.get("current"))
+        if current is not None:
+            return current
+    raw = _attr_raw(_ata_table(payload), {194, 190}, _TEMP_NAMES)
+    if raw is not None:
+        # Some drives pack min/max into the high bytes. The low byte is Celsius.
+        if raw > 200:
+            return raw & 0xFF
+        return raw
+    nvme = _whole(_nvme_log(payload).get("temperature"))
+    if nvme is None:
+        return None
+    # Older smartctl builds report the NVMe log temperature in Kelvin.
+    if nvme >= 200:
+        return int(round(nvme - 273.15))
+    return nvme
+
+
+def _whole(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
 
 
 def docker_name(item: dict[str, object]) -> str:

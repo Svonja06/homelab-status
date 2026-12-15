@@ -19,8 +19,15 @@ def test_example_config_loads_without_a_token():
     assert config.network.public_ip.enabled is False
     assert config.network.tailscale.enabled is False
     assert config.network.include_gateway_address is False
+    assert config.disk.smart.enabled is False
+    assert config.disk.smart.devices == []
+    assert config.disk.smart.percentage_used_warn == 80
+    assert config.disk.trend.history_days == 30
+    assert config.disk.trend.warn_days == 14
+    assert config.disk.trend.high_days == 3
     text = describe(config)
     assert "example-host" in text
+    assert "smart off" in text
     assert "token" not in text
 
 
@@ -84,4 +91,25 @@ def test_token_file_and_rejections(tmp_path):
         encoding="utf-8",
     )
     with pytest.raises(ConfigError, match="secret-looking"):
+        load_config(path, {})
+
+    path.write_text(
+        "checks:\n  disk:\n    smart:\n      enabled: true\n      devices:\n        - sda\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="device path"):
+        load_config(path, {})
+
+    path.write_text(
+        "checks:\n  disk:\n    trend:\n      warn_days: 14\n      high_days: 14\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="high_days"):
+        load_config(path, {})
+
+    path.write_text(
+        "checks:\n  disk:\n    smart:\n      mystery: true\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="unknown checks.disk.smart"):
         load_config(path, {})

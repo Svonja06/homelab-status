@@ -16,7 +16,7 @@ flowchart TD
   healthTimer["health timer, every 15 minutes"]
   digestTimer["digest timer, 08:00"]
   agent["homelab-status"]
-  readers["host readers: /proc, /sys, docker, HTTP, ping"]
+  readers["host readers: /proc, /sys, docker, HTTP, ping, smartctl"]
   gate["threshold evaluation"]
   files["local state: status.json, status.md, alerts.jsonl"]
   push["ntfy"]
@@ -32,7 +32,7 @@ flowchart TD
   agent -->|"morning digest"| push
 ```
 
-Each health run writes `status.json` and `status.md` by replacing the file, so a reader never sees a partial snapshot. Open alerts live in `alert-state.json`. Transitions are appended to `alerts.jsonl`. The digest reads those files; it does not collect again.
+Each health run writes `status.json` and `status.md` by replacing the file, so a reader never sees a partial snapshot. Open alerts live in `alert-state.json`. Transitions are appended to `alerts.jsonl`. Free-space samples live in `disk-history.json`, replaced the same way. The digest reads those files; it does not collect again.
 
 A firing alert exits 0. The timer stays healthy while a disk is full; ntfy and the log carry the alert. A failed ntfy publish exits 1 so the journal shows it, and the same alert is retried on the next run. A bad config exits 2.
 
@@ -55,7 +55,7 @@ homelab-status check
 homelab-status health --format text
 ```
 
-The example is safe to copy as-is. Docker and HTTP checks are off, the public-address lookup and Tailscale are off, and the gateway address is not written into the status files. The names in the example (`example-host`, `ntfy.homelab.example`, `homelab-status-example`) are placeholders.
+The example is safe to copy as-is. Docker, HTTP, and SMART checks are off, the public-address lookup and Tailscale are off, and the gateway address is not written into the status files. The names in the example (`example-host`, `ntfy.homelab.example`, `homelab-status-example`) are placeholders.
 
 For ntfy, leave the token out of the repository. Put it in a mode-600 file and set `ntfy.token_file`, or export `HOMELAB_STATUS_NTFY_TOKEN`. A username in the config uses `HOMELAB_STATUS_NTFY_PASSWORD` from the environment. A token takes precedence over basic auth. An empty token publishes anonymously, which is enough for a private ntfy server that allows it.
 
@@ -136,6 +136,22 @@ checks:
         use_percent_max: 85
       # - path: /var/lib/docker
       #   use_percent_max: 90
+    # Off until smartctl can read the disks. A missing binary or a permission
+    # error is recorded as unavailable and the health run still exits 0.
+    smart:
+      enabled: false
+      # Empty discovers devices with `smartctl --scan --json`.
+      devices: []
+      timeout_seconds: 20
+      # Warning when NVMe percentage_used is at or above this value.
+      percentage_used_warn: 80
+    # Free-space samples kept in the state directory (disk-history.json).
+    trend:
+      history_days: 30
+      # Warning when the estimate is at or below this many days.
+      warn_days: 14
+      # High severity when the estimate is at or below this many days.
+      high_days: 3
 
   temperature:
     enabled: true
@@ -221,6 +237,41 @@ digest:
 
 Disk percent is used space divided by used plus available space, in the same spirit as `df`. A laptop held at a charge limit often reports `Not charging` or `Full` while it is plugged in; that is not a discharging-battery alert. Set `alert_when_not_on_ac` if this machine should never leave AC.
 
+## Disk health
+
+The disk check records free space for every configured mount and, when you turn it on, reads SMART.
+
+Each health run appends the current free bytes to `disk-history.json` in the state directory. The file is replaced atomically and kept mode `0600`. Samples older than `trend.history_days` (default 30) are dropped. The growth rate is the change in free bytes from the oldest sample still in that window to the newest, divided by the elapsed days. Days until full is the newest free space divided by the rate at which free space is shrinking. The estimate needs two samples at least an hour apart. Flat free space, and free space that is growing, has no estimate and does not alert.
+
+These thresholds run on every health check. A new condition, a repeat after `renotify_seconds`, and a recovery all go through the same alert state and ntfy path as the other checks:
+
+| Condition | Severity |
+| --- | --- |
+| SMART overall health failed | high |
+| Reallocated sectors above 0 | warning |
+| Pending sectors above 0 | warning |
+| NVMe percentage used at or above 80 (`percentage_used_warn`) | warning |
+| Days until full at or below 14 (`warn_days`) | warning |
+| Days until full at or below 3 (`high_days`) | high |
+
+SMART is off in the example. Set `checks.disk.smart.enabled` to true after `smartctl` from smartmontools can read the disks. An empty `devices` list runs `smartctl --scan --json`, then `smartctl --json -H -A` on each device you want checked. A missing `smartctl`, a permission error, or output that is not JSON is stored as `unavailable`. The health command still exits 0.
+
+`smartctl` has to open the raw device. A systemd user service cannot do that until the host grants access. Nothing in this repository installs smartmontools, sets a capability, or writes a sudoers rule. Two ways to grant that access on the machine itself:
+
+A capability on the `smartctl` binary lets the direct command open disks. `CAP_SYS_RAWIO` is broader than SMART reads.
+
+```bash
+sudo setcap cap_sys_rawio+ep "$(command -v smartctl)"
+```
+
+A sudoers rule can allow one user to run that binary as root without a password. Replace `example-user`, and confirm the path with `command -v smartctl`:
+
+```sudoers
+example-user ALL=(root) NOPASSWD: /usr/sbin/smartctl
+```
+
+homelab-status runs `smartctl` directly (`smartctl --json -H -A <device>` and `smartctl --scan --json`). The capability matches that invocation. The sudoers rule applies when the binary is started through `sudo`.
+
 Docker `expect: healthy` accepts a running container with no healthcheck. `unhealthy` is critical, and `starting` is a warning. `expect: running` only cares that the container is running.
 
 HTTP checks follow redirects. URLs must not embed credentials or query fields such as `token` or `password`, because the check name is stored in `status.json`.
@@ -243,6 +294,10 @@ power: ok, AC online, BAT0 80% Charging
 docker: ok, caddy healthy, ntfy running
 http: ok, homepage 200 in 18ms, ntfy 200 in 7ms
 network: ok, gateway reachable, public ip disabled, tailscale disabled
+
+Disk health:
+  /: 460.0 GiB free, 54.0% used, trend n/a
+  smart: off
 
 open alerts:
 none
