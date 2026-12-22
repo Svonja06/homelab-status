@@ -8,6 +8,8 @@ import base64
 import json
 
 from homelab_status.config import Config, NtfyConfig, priority_value
+from homelab_status.docker_health import docker_alert_summary
+from homelab_status.models import DockerInfo
 from homelab_status.render import AGENT
 from homelab_status.sources import Sources
 from homelab_status.state import AlertEvent, OpenAlert, restore_notification
@@ -62,10 +64,12 @@ def deliver(
     events: list[AlertEvent],
     opened: dict[str, OpenAlert],
     previous: dict[str, OpenAlert],
+    docker: DockerInfo | None = None,
 ) -> list[str]:
     """Send one ntfy message per transition. Failures are returned, not raised."""
 
     failures: list[str] = []
+    summary = docker_alert_summary(docker) if docker is not None else None
     for event in events:
         if not config.ntfy.enabled:
             event.notified = False
@@ -79,12 +83,13 @@ def deliver(
         else:
             priority = config.ntfy.priority_alert
             tags = config.ntfy.tags_alert
+        extra = summary if event.check == "docker" else None
         try:
             publish(
                 config.ntfy,
                 sources,
                 title=f"{config.host_label}: {event.summary}",
-                message=alert_message(event),
+                message=alert_message(event, docker_summary=extra),
                 priority=priority,
                 tags=tags,
             )
@@ -110,6 +115,9 @@ def publish_digest(config: Config, sources: Sources, text: str, *, open_count: i
     )
 
 
-def alert_message(event: AlertEvent) -> str:
+def alert_message(event: AlertEvent, *, docker_summary: str | None = None) -> str:
     prefix = "still alerting\n" if event.event == "renotify" else ""
-    return f"{prefix}{event.details}\n{event.key}"
+    body = f"{prefix}{event.details}\n{event.key}"
+    if docker_summary:
+        body = f"{body}\n{docker_summary}"
+    return body

@@ -69,6 +69,8 @@ def render_text(document: dict[str, object]) -> str:
         *check_lines(document),
         "",
         *disk_health_lines(document),
+        "",
+        *docker_health_lines(document),
         *alert_lines(_as_list(document.get("alerts"))),
     ]
     return "\n".join(lines) + "\n"
@@ -102,6 +104,32 @@ def check_lines(document: dict[str, object]) -> list[str]:
         _http_line(checks["http"]),
         _network_line(checks["network"]),
     ]
+
+
+def docker_health_lines(document: dict[str, object]) -> list[str]:
+    """Per-container health, restarting flag, and restart count."""
+
+    checks = document.get("checks")
+    if not isinstance(checks, dict):
+        return ["Docker health:", "  no snapshot"]
+    docker = checks.get("docker")
+    if not isinstance(docker, dict) or not docker.get("enabled"):
+        return ["Docker health:", "  docker: off"]
+    if docker.get("error"):
+        return ["Docker health:", f"  docker: error, {docker['error']}"]
+    lines = ["Docker health:"]
+    containers = docker.get("containers")
+    rows = containers if isinstance(containers, list) else []
+    parsed = [item for item in rows if isinstance(item, dict)]
+    if not parsed:
+        lines.append("  no containers")
+    else:
+        for container in parsed:
+            lines.append(f"  {_docker_health(container)}")
+    inspect_error = docker.get("inspect_error")
+    if inspect_error:
+        lines.append(f"  inspect: {inspect_error}")
+    return lines
 
 
 def disk_health_lines(document: dict[str, object]) -> list[str]:
@@ -196,6 +224,21 @@ def _smart_lines(disk: dict[str, object]) -> list[str]:
     if not rows:
         return ["  smart: no devices"]
     return [f"  {_smart_health(device)}" for device in rows]
+
+
+def _docker_health(container: dict[str, object]) -> str:
+    name = str(container.get("name") or "container")
+    if container.get("error"):
+        return f"{name}: {container['error']}"
+    if container.get("restarting") or container.get("state") == "restarting":
+        state = "restarting"
+    elif container.get("health"):
+        state = str(container["health"])
+    else:
+        state = str(container.get("state") or "unknown")
+    count = container.get("restart_count")
+    restarts = "n/a" if count is None else str(count)
+    return f"{name}: {state}, restarts {restarts}"
 
 
 def _smart_health(device: dict[str, object]) -> str:
@@ -351,6 +394,8 @@ def _docker_doc(info: DockerInfo | None, findings: list[Finding]) -> dict[str, o
                     "expect": container.expect,
                     "health": container.health,
                     "name": container.name,
+                    "restart_count": container.restart_count,
+                    "restarting": container.restarting,
                     "state": container.state,
                     "status": container.status,
                 }
@@ -359,6 +404,7 @@ def _docker_doc(info: DockerInfo | None, findings: list[Finding]) -> dict[str, o
         "containers": containers,
         "enabled": enabled,
         "error": error,
+        "inspect_error": None if info is None else info.inspect_error,
         "ok": _ok(enabled, error, findings, "docker"),
     }
 
@@ -516,6 +562,8 @@ def _docker_line(docker: dict[str, object]) -> str:
     for container in containers:
         if container["error"]:
             labels.append(f"{container['name']} {container['error']}")
+        elif container.get("restarting") or container.get("state") == "restarting":
+            labels.append(f"{container['name']} restarting")
         elif container["health"]:
             labels.append(f"{container['name']} {container['health']}")
         else:

@@ -4,7 +4,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from homelab_status.config import load_config
-from homelab_status.models import Finding
+from homelab_status.docker_health import docker_alert_summary
+from homelab_status.models import ContainerInfo, DockerInfo, Finding
 from homelab_status.notify import NotifyError, alert_message, deliver, publish
 from homelab_status.sources import HttpResponse
 from homelab_status.state import reconcile
@@ -95,3 +96,42 @@ def test_failed_send_keeps_the_alert_due(tmp_path):
     assert opened["disk:/"].last_notified is None
     assert events[0].notified is False
     assert alert_message(events[0]) == "threshold 85%\ndisk:/"
+
+
+def test_docker_alert_message_includes_the_health_summary(tmp_path):
+    sources = FakeSources()
+    sources.http["https://ntfy.homelab.example/"] = HttpResponse(200, b"{}", None, 1)
+    config = _config(tmp_path)
+    docker = DockerInfo(
+        containers=[
+            ContainerInfo("caddy", "healthy", state="running", health="unhealthy", restart_count=2),
+            ContainerInfo("loop", "running", state="restarting", restarting=True, restart_count=4),
+        ]
+    )
+    opened, events = reconcile(
+        {},
+        [
+            Finding(
+                "docker:caddy",
+                "docker",
+                "critical",
+                "caddy health is unhealthy",
+                "unhealthy",
+            )
+        ],
+        now=NOW,
+        renotify_seconds=3600,
+    )
+    failures = deliver(config, sources, events, opened, {}, docker=docker)
+    assert failures == []
+    body = sources.http_calls[0]["data"].decode()
+    assert "caddy unhealthy" in body
+    assert "loop restarting" in body
+    assert "example-token" not in body
+    message = alert_message(events[0], docker_summary=docker_alert_summary(docker))
+    assert message == (
+        "unhealthy\n"
+        "docker:caddy\n"
+        "docker: caddy unhealthy; loop restarting"
+    )
+    assert len(message) < 3500

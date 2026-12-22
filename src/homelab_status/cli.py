@@ -208,7 +208,9 @@ def _health(
             for event in events:
                 event.notified = False
         else:
-            failures = deliver(config, sources, events, opened, previous.open_alerts)
+            failures = deliver(
+                config, sources, events, opened, previous.open_alerts, docker=report.docker
+            )
         sample = previous.cpu_sample
         if report.cpu is not None and report.cpu.sample is not None:
             sample = report.cpu.sample

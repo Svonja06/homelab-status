@@ -104,6 +104,22 @@ def healthy_sources() -> FakeSources:
         "",
         None,
     )
+    sources.commands[("docker", "inspect", "--format", "{{json .}}", "caddy", "ntfy")] = (
+        CommandResult(
+            0,
+            "\n".join(
+                [
+                    '{"Name":"/caddy","RestartCount":0,"State":{"Status":"running",'
+                    '"Restarting":false,"Health":{"Status":"healthy"}}}',
+                    '{"Name":"/ntfy","RestartCount":0,"State":{"Status":"running",'
+                    '"Restarting":false}}',
+                ]
+            )
+            + "\n",
+            "",
+            None,
+        )
+    )
     sources.http["http://127.0.0.1:8080/"] = HttpResponse(200, b"ok", None, 18)
     sources.http["http://127.0.0.1:8081/v1/health"] = HttpResponse(200, b"ok", None, 7)
     return sources

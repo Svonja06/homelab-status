@@ -63,6 +63,16 @@ checks:
 
   docker:
     enabled: false
+    # When true, check every container from `docker ps -a`, minus ignore.
+    # expect defaults to healthy when a healthcheck exists, otherwise running.
+    # Names listed under containers still override expect.
+    discover_all: false
+    # Exact names or fnmatch globs skipped by the check.
+    ignore: []
+    # 0 disables that restart-count threshold.
+    restart_count_warn: 3
+    restart_count_critical: 10
+    timeout_seconds: 10
     containers:
       - name: caddy
         expect: healthy

@@ -1,7 +1,9 @@
 """Turn measurements into threshold findings. This module does not touch the host."""
 
 from homelab_status.config import Config
+from homelab_status.docker_health import restart_findings
 from homelab_status.models import (
+    ContainerInfo,
     CpuInfo,
     DiskInfo,
     DockerInfo,
@@ -30,7 +32,7 @@ def evaluate(report: Report, config: Config) -> list[Finding]:
     if report.power is not None:
         findings.extend(_power(report.power, config))
     if report.docker is not None:
-        findings.extend(_docker(report.docker))
+        findings.extend(_docker(report.docker, config))
     if report.http is not None:
         findings.extend(_http(report.http))
     if report.network is not None:
@@ -248,7 +250,7 @@ def _power(info: PowerInfo, config: Config) -> list[Finding]:
     return findings
 
 
-def _docker(info: DockerInfo) -> list[Finding]:
+def _docker(info: DockerInfo, config: Config) -> list[Finding]:
     if info.error:
         return [
             Finding(
@@ -261,41 +263,54 @@ def _docker(info: DockerInfo) -> list[Finding]:
         ]
     findings: list[Finding] = []
     for container in info.containers:
-        if container.error or container.state is None:
-            findings.append(
-                Finding(
-                    key=f"docker:{container.name}",
-                    check="docker",
-                    severity="critical",
-                    summary=f"{container.name} is not running",
-                    details=container.error or "container not found",
-                )
-            )
-            continue
-        if container.state != "running":
-            findings.append(
-                Finding(
-                    key=f"docker:{container.name}",
-                    check="docker",
-                    severity="critical",
-                    summary=f"{container.name} is {container.state}",
-                    details=container.status or container.state,
-                )
-            )
-            continue
-        if container.expect == "running" or container.health in {None, "healthy"}:
-            continue
-        severity = "warning" if container.health == "starting" else "critical"
-        findings.append(
+        findings.extend(_docker_container(container))
+        findings.extend(restart_findings(container, config.docker))
+    return findings
+
+
+def _docker_container(container: ContainerInfo) -> list[Finding]:
+    if container.error or container.state is None:
+        return [
             Finding(
                 key=f"docker:{container.name}",
                 check="docker",
-                severity=severity,
-                summary=f"{container.name} health is {container.health}",
-                details=container.status or container.health or "unhealthy",
+                severity="critical",
+                summary=f"{container.name} is not running",
+                details=container.error or "container not found",
             )
+        ]
+    if container.restarting or container.state == "restarting":
+        return [
+            Finding(
+                key=f"docker:{container.name}",
+                check="docker",
+                severity="critical",
+                summary=f"{container.name} is restarting",
+                details=container.status or "restart loop",
+            )
+        ]
+    if container.state != "running":
+        return [
+            Finding(
+                key=f"docker:{container.name}",
+                check="docker",
+                severity="critical",
+                summary=f"{container.name} is {container.state}",
+                details=container.status or container.state,
+            )
+        ]
+    if container.expect == "running" or container.health in {None, "healthy"}:
+        return []
+    severity = "warning" if container.health == "starting" else "critical"
+    return [
+        Finding(
+            key=f"docker:{container.name}",
+            check="docker",
+            severity=severity,
+            summary=f"{container.name} health is {container.health}",
+            details=container.status or container.health or "unhealthy",
         )
-    return findings
+    ]
 
 
 def _http(info: HttpInfo) -> list[Finding]:

@@ -225,6 +225,42 @@ def test_docker_states():
         evaluate(_report(docker=DockerInfo(error="docker is not installed")), _config())[0].key
         == "docker.daemon"
     )
+    restarting = evaluate(
+        _report(
+            docker=DockerInfo(
+                containers=[
+                    ContainerInfo(
+                        "caddy",
+                        "healthy",
+                        state="restarting",
+                        status="Restarting",
+                        restarting=True,
+                    )
+                ]
+            )
+        ),
+        _config(),
+    )[0]
+    assert restarting.severity == "critical"
+    assert restarting.summary == "caddy is restarting"
+    restarts = evaluate(
+        _report(
+            docker=DockerInfo(
+                containers=[
+                    ContainerInfo(
+                        "caddy",
+                        "healthy",
+                        state="running",
+                        health="healthy",
+                        restart_count=4,
+                    )
+                ]
+            )
+        ),
+        _config(),
+    )[0]
+    assert restarts.key == "docker:caddy:restarts"
+    assert restarts.summary == "caddy restarted 4 times"
 
 
 def test_http_and_network():

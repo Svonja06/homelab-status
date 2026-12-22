@@ -134,6 +134,80 @@ def parse_docker_ps(text: str) -> list[dict[str, object]]:
     return containers
 
 
+def parse_docker_inspect(text: str) -> list[dict[str, object]]:
+    """Parse `docker inspect --format '{{json .}}'` output.
+
+    Each container is one JSON object, usually one per line. A JSON array is
+    also accepted. A body that is not JSON raises ValueError.
+    """
+
+    stripped = text.strip()
+    if not stripped:
+        return []
+    if stripped.startswith("["):
+        try:
+            payload = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise ValueError("docker inspect output is not JSON") from exc
+        if not isinstance(payload, list):
+            raise ValueError("docker inspect output is not a list")
+        rows: list[dict[str, object]] = []
+        for index, item in enumerate(payload, start=1):
+            if not isinstance(item, dict):
+                raise ValueError(f"docker inspect item {index} is not an object")
+            rows.append(item)
+        return rows
+    rows = []
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"docker inspect line {line_no} is not JSON") from exc
+        if not isinstance(item, dict):
+            raise ValueError(f"docker inspect line {line_no} is not an object")
+        rows.append(item)
+    return rows
+
+
+def inspect_state(item: dict[str, object]) -> str | None:
+    state = item.get("State")
+    if not isinstance(state, dict):
+        return None
+    status = state.get("Status")
+    if isinstance(status, str) and status.strip():
+        return status.strip()
+    return None
+
+
+def inspect_health(item: dict[str, object]) -> str | None:
+    state = item.get("State")
+    if not isinstance(state, dict):
+        return None
+    health = state.get("Health")
+    if not isinstance(health, dict):
+        return None
+    status = health.get("Status")
+    if not isinstance(status, str) or not status.strip():
+        return None
+    value = status.strip().lower()
+    if value == "none":
+        return None
+    return value
+
+
+def inspect_restart_count(item: dict[str, object]) -> int | None:
+    return _whole(item.get("RestartCount"))
+
+
+def inspect_restarting(item: dict[str, object]) -> bool:
+    state = item.get("State")
+    if not isinstance(state, dict):
+        return False
+    return state.get("Restarting") is True
+
+
 _DEVICE_PATH = re.compile(r"^/dev/[A-Za-z0-9._/-]{1,120}$")
 _REALLOCATED_NAMES = {"Reallocated_Sector_Ct", "Reallocated_Sector_Count"}
 _PENDING_NAMES = {"Current_Pending_Sector"}

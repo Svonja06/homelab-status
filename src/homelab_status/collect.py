@@ -4,9 +4,9 @@ import ipaddress
 from datetime import datetime
 
 from homelab_status.config import Config
+from homelab_status.docker_health import collect_docker
 from homelab_status.models import (
     BatteryInfo,
-    ContainerInfo,
     CpuInfo,
     CpuSample,
     DiskInfo,
@@ -24,10 +24,7 @@ from homelab_status.models import (
     TempZone,
 )
 from homelab_status.parse import (
-    docker_name,
     parse_default_gateway,
-    parse_docker_health,
-    parse_docker_ps,
     parse_loadavg,
     parse_meminfo,
     parse_millidegree,
@@ -269,42 +266,7 @@ def _on_ac(mains_seen: bool, any_online: bool, batteries: list[BatteryInfo]) -> 
 
 
 def _docker(config: Config, sources: Sources) -> DockerInfo:
-    result = sources.run(["docker", "ps", "-a", "--format", "{{json .}}"], timeout=10)
-    if result.error == "not found":
-        return DockerInfo(error="docker is not installed")
-    if result.error:
-        return DockerInfo(error=result.error)
-    if result.returncode != 0:
-        return DockerInfo(error=clip(result.stderr or f"exit {result.returncode}"))
-    try:
-        rows = parse_docker_ps(result.stdout)
-    except ValueError as exc:
-        return DockerInfo(error=clip(exc))
-    by_name: dict[str, dict[str, object]] = {}
-    for row in rows:
-        name = docker_name(row)
-        if name and name not in by_name:
-            by_name[name] = row
-    containers: list[ContainerInfo] = []
-    for wanted in config.docker.containers:
-        row = by_name.get(wanted.name)
-        if row is None:
-            containers.append(
-                ContainerInfo(name=wanted.name, expect=wanted.expect, error="container not found")
-            )
-            continue
-        status = str(row.get("Status") or "")
-        state = str(row.get("State") or "") or None
-        containers.append(
-            ContainerInfo(
-                name=wanted.name,
-                expect=wanted.expect,
-                state=state,
-                health=parse_docker_health(status),
-                status=status,
-            )
-        )
-    return DockerInfo(containers=containers)
+    return collect_docker(config.docker, sources)
 
 
 def _http(config: Config, sources: Sources) -> HttpInfo:
