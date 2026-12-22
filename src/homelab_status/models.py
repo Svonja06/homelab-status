@@ -114,12 +114,15 @@ class ContainerInfo:
     health: str | None = None
     status: str = ""
     error: str | None = None
+    restart_count: int | None = None
+    restarting: bool = False
 
 
 @dataclass
 class DockerInfo:
     containers: list[ContainerInfo] = field(default_factory=list)
     error: str | None = None
+    inspect_error: str | None = None
 
 
 @dataclass

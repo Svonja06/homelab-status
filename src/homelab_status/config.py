@@ -103,6 +103,11 @@ class DockerContainer:
 class DockerCheck:
     enabled: bool = False
     containers: list[DockerContainer] = field(default_factory=list)
+    discover_all: bool = False
+    ignore: list[str] = field(default_factory=list)
+    restart_count_warn: int = 3
+    restart_count_critical: int = 10
+    timeout_seconds: int = 10
 
 
 @dataclass
@@ -544,16 +549,73 @@ def _power(value: object) -> PowerCheck:
 
 def _docker(value: object) -> DockerCheck:
     data = _mapping(value, "checks.docker") if value is not None else {}
-    _check_keys(data, {"containers", "enabled"}, "checks.docker")
+    _check_keys(
+        data,
+        {
+            "containers",
+            "discover_all",
+            "enabled",
+            "ignore",
+            "restart_count_critical",
+            "restart_count_warn",
+            "timeout_seconds",
+        },
+        "checks.docker",
+    )
     enabled = _enabled(data, False)
+    discover_all = _bool(data.get("discover_all", False), "checks.docker.discover_all")
     raw = data.get("containers", [])
     if not isinstance(raw, list):
         raise ConfigError("checks.docker.containers must be a list")
     containers = [_container(item, index) for index, item in enumerate(raw)]
-    if enabled and not containers:
-        raise ConfigError("checks.docker.containers must name at least one container when enabled")
+    if enabled and not containers and not discover_all:
+        raise ConfigError("checks.docker needs containers or discover_all when enabled")
     _unique([item.name for item in containers], "checks.docker.containers")
-    return DockerCheck(enabled=enabled, containers=containers)
+    ignore = _ignore(data.get("ignore", []))
+    warn = _integer(
+        data.get("restart_count_warn", 3),
+        "checks.docker.restart_count_warn",
+        low=0,
+        high=1_000_000,
+    )
+    critical = _integer(
+        data.get("restart_count_critical", 10),
+        "checks.docker.restart_count_critical",
+        low=0,
+        high=1_000_000,
+    )
+    if warn > 0 and critical > 0 and critical < warn:
+        raise ConfigError(
+            "checks.docker.restart_count_critical must be >= restart_count_warn"
+        )
+    timeout_seconds = _integer(
+        data.get("timeout_seconds", 10),
+        "checks.docker.timeout_seconds",
+        low=1,
+        high=60,
+    )
+    return DockerCheck(
+        enabled=enabled,
+        containers=containers,
+        discover_all=discover_all,
+        ignore=ignore,
+        restart_count_warn=warn,
+        restart_count_critical=critical,
+        timeout_seconds=timeout_seconds,
+    )
+
+
+def _ignore(value: object) -> list[str]:
+    if not isinstance(value, list):
+        raise ConfigError("checks.docker.ignore must be a list")
+    patterns: list[str] = []
+    for index, item in enumerate(value):
+        where = f"checks.docker.ignore[{index}]"
+        text = _text(item, where)
+        if not text:
+            raise ConfigError(f"{where} must be a non-empty string")
+        patterns.append(text)
+    return patterns
 
 
 def _container(value: object, index: int) -> DockerContainer:

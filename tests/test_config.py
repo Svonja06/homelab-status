@@ -25,6 +25,12 @@ def test_example_config_loads_without_a_token():
     assert config.disk.trend.history_days == 30
     assert config.disk.trend.warn_days == 14
     assert config.disk.trend.high_days == 3
+    assert config.docker.discover_all is False
+    assert config.docker.ignore == []
+    assert config.docker.restart_count_warn == 3
+    assert config.docker.restart_count_critical == 10
+    assert config.docker.timeout_seconds == 10
+    assert [item.name for item in config.docker.containers] == ["caddy", "ntfy"]
     text = describe(config)
     assert "example-host" in text
     assert "smart off" in text
@@ -113,3 +119,58 @@ def test_token_file_and_rejections(tmp_path):
     )
     with pytest.raises(ConfigError, match="unknown checks.disk.smart"):
         load_config(path, {})
+
+    path.write_text(
+        "checks:\n  docker:\n    enabled: true\n    containers: []\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="containers or discover_all"):
+        load_config(path, {})
+
+    path.write_text(
+        "checks:\n  docker:\n    enabled: true\n    discover_all: true\n",
+        encoding="utf-8",
+    )
+    loaded = load_config(path, {})
+    assert loaded.docker.enabled is True
+    assert loaded.docker.discover_all is True
+    assert loaded.docker.containers == []
+
+    path.write_text(
+        "checks:\n  docker:\n    ignore:\n      - ''\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="non-empty"):
+        load_config(path, {})
+
+    path.write_text(
+        "checks:\n  docker:\n    restart_count_warn: 8\n    restart_count_critical: 3\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="restart_count_critical"):
+        load_config(path, {})
+
+    path.write_text(
+        "checks:\n  docker:\n    restart_count_warn: -1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="restart_count_warn"):
+        load_config(path, {})
+
+    path.write_text(
+        "checks:\n  docker:\n    timeout_seconds: 0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="timeout_seconds"):
+        load_config(path, {})
+
+    path.write_text(
+        "checks:\n  docker:\n    enabled: true\n    containers:\n"
+        "      - name: caddy\n        expect: healthy\n"
+        "      - name: ntfy\n        expect: running\n",
+        encoding="utf-8",
+    )
+    kept = load_config(path, {})
+    assert kept.docker.containers[0].expect == "healthy"
+    assert kept.docker.containers[1].expect == "running"
+    assert kept.docker.restart_count_warn == 3

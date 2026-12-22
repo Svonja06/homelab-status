@@ -2,7 +2,14 @@
 
 from datetime import datetime
 
-from homelab_status.render import AGENT, alert_lines, check_lines, disk_health_lines, dumps
+from homelab_status.render import (
+    AGENT,
+    alert_lines,
+    check_lines,
+    disk_health_lines,
+    docker_health_lines,
+    dumps,
+)
 
 SCHEMA = 1
 
@@ -63,6 +70,8 @@ def render_digest_text(
         lines.extend(check_lines(snapshot))
         lines.append("")
         lines.extend(disk_health_lines(snapshot))
+        lines.append("")
+        lines.extend(docker_health_lines(snapshot))
     lines.append("")
     lines.extend(alert_lines(open_alerts))
     lines.append("")

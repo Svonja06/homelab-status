@@ -31,6 +31,10 @@ Disk health:
   /: 460.0 GiB free, 54.0% used, trend n/a
   smart: off
 
+Docker health:
+  caddy: healthy, restarts 0
+  ntfy: running, restarts 0
+
 open alerts:
 none
 

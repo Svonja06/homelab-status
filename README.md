@@ -169,6 +169,16 @@ checks:
 
   docker:
     enabled: false
+    # When true, check every container from `docker ps -a`, minus ignore.
+    # expect defaults to healthy when a healthcheck exists, otherwise running.
+    # Names listed under containers still override expect.
+    discover_all: false
+    # Exact names or fnmatch globs skipped by the check.
+    ignore: []
+    # 0 disables that restart-count threshold.
+    restart_count_warn: 3
+    restart_count_critical: 10
+    timeout_seconds: 10
     containers:
       - name: caddy
         expect: healthy
@@ -272,7 +282,9 @@ example-user ALL=(root) NOPASSWD: /usr/sbin/smartctl
 
 homelab-status runs `smartctl` directly (`smartctl --json -H -A <device>` and `smartctl --scan --json`). The capability matches that invocation. The sudoers rule applies when the binary is started through `sudo`.
 
-Docker `expect: healthy` accepts a running container with no healthcheck. `unhealthy` is critical, and `starting` is a warning. `expect: running` only cares that the container is running.
+Docker `expect: healthy` accepts a running container with no healthcheck. `unhealthy` is critical, and `starting` is a warning. `expect: running` only cares that the container is running. A container in a restart loop is critical. Restart counts at or above `restart_count_warn` (default 3) are a warning, and counts at or above `restart_count_critical` (default 10) are critical. Set either threshold to 0 to disable it.
+
+`discover_all` checks every container from `docker ps -a`. `ignore` drops exact names and `fnmatch` globs such as `*-init`. Listing stays `docker ps -a --format '{{json .}}'`; restart counts, the restarting flag, and health come from one `docker inspect --format '{{json .}}'` call. A missing `docker` binary, a permission error, or a failed inspect is recorded and the health run still exits 0.
 
 HTTP checks follow redirects. URLs must not embed credentials or query fields such as `token` or `password`, because the check name is stored in `status.json`.
 
@@ -298,6 +310,10 @@ network: ok, gateway reachable, public ip disabled, tailscale disabled
 Disk health:
   /: 460.0 GiB free, 54.0% used, trend n/a
   smart: off
+
+Docker health:
+  caddy: healthy, restarts 0
+  ntfy: running, restarts 0
 
 open alerts:
 none

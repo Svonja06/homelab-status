@@ -4,6 +4,7 @@ from homelab_status.models import CpuSample
 from homelab_status.parse import (
     parse_default_gateway,
     parse_docker_health,
+    parse_docker_inspect,
     parse_docker_ps,
     parse_loadavg,
     parse_meminfo,
@@ -62,3 +63,14 @@ def test_loadavg_and_temperature_and_docker():
 def test_docker_output_must_be_json():
     with pytest.raises(ValueError):
         parse_docker_ps("not-json\n")
+
+
+def test_docker_inspect_accepts_lines_and_an_array():
+    lines = parse_docker_inspect(
+        '{"Name":"/caddy","RestartCount":2,"State":{"Restarting":false}}\n'
+    )
+    assert lines[0]["RestartCount"] == 2
+    array = parse_docker_inspect('[{"Name":"/ntfy","RestartCount":0}]')
+    assert array[0]["Name"] == "/ntfy"
+    with pytest.raises(ValueError):
+        parse_docker_inspect("not-json\n")
